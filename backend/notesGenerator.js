@@ -77,16 +77,17 @@ function parseJSON(text) {
 // MAIN NOTES FUNCTION — powered exclusively by Groq
 async function generateStructuredNotes(transcript) {
   console.log(`Transcript length: ${transcript.length} chars`);
-  const sampled = smartSample(transcript, 12000);
-  console.log(`Using Groq (openai/gpt-oss-20b) with ${sampled.length} chars...`);
+  const sampled = smartSample(transcript, 9000);
+  console.log(`Using Groq (openai/gpt-oss-120b) with ${sampled.length} chars...`);
 
   const prompt = buildPrompt(sampled);
 
   const completion = await groq.chat.completions.create({
     messages: [{ role: 'user', content: prompt }],
-    model: 'openai/gpt-oss-20b',
+    model: 'openai/gpt-oss-120b',
     temperature: 0.3,
-    max_tokens: 3500
+    max_tokens: 4096,
+    response_format: { type: "json_object" }
   });
 
   const text = completion.choices[0].message.content.trim();
@@ -97,7 +98,7 @@ async function generateStructuredNotes(transcript) {
 
 // SUMMARY FUNCTION — fixes "summarizeVideo is not a function"
 async function summarizeVideo(transcript) {
-  const sampled = smartSample(transcript, 12000);
+  const sampled = smartSample(transcript, 9000);
   console.log(`Generating summary via Groq (${sampled.length} chars)...`);
 
   const completion = await groq.chat.completions.create({
@@ -111,7 +112,7 @@ async function summarizeVideo(transcript) {
         content: `Summarize this video transcript in clean, well-structured Markdown:\n\n${sampled}`
       }
     ],
-    model: 'openai/gpt-oss-20b',
+    model: 'openai/gpt-oss-120b',
     temperature: 0.3,
     max_tokens: 1500
   });
