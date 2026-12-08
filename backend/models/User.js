@@ -15,6 +15,14 @@ const userSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  resetCodeHash: {
+    type: String,
+    default: null
+  },
+  resetCodeExpires: {
+    type: Date,
+    default: null
+  },
   createdAt: {
     type: Date,
     default: Date.now

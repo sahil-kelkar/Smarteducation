@@ -45,8 +45,24 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
+  const requestPasswordReset = async (email) => {
+    const res = await axios.post(`${API_BASE}/api/auth/forgot-password`, { email });
+    return res.data;
+  };
+
+  const resetPassword = async (email, code, newPassword) => {
+    const res = await axios.post(`${API_BASE}/api/auth/reset-password`, {
+      email,
+      code,
+      newPassword
+    });
+    return res.data;
+  };
+
   return (
-    <AuthContext.Provider value={{ user, token, loading, signup, login, logout }}>
+    <AuthContext.Provider
+      value={{ user, token, loading, signup, login, logout, requestPasswordReset, resetPassword }}
+    >
       {children}
     </AuthContext.Provider>
   );

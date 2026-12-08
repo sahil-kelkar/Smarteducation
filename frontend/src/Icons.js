@@ -11,6 +11,16 @@ const baseProps = {
   strokeLinejoin: 'round'
 };
 
+export function LearnexMarkIcon({ size = 24 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" fill="none">
+      <rect width="64" height="64" rx="15" fill="#0B1F3A" />
+      <path d="M18 16H27V39H46V48H18V16Z" fill="#FFFFFF" />
+      <circle cx="42" cy="24" r="6" fill="#0EA59A" />
+    </svg>
+  );
+}
+
 export function PlayBrandIcon({ size = 20 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none">

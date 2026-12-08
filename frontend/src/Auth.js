@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from './AuthContext';
 import {
-  PlayBrandIcon,
+  LearnexMarkIcon,
   ChatIcon,
   BookOpenIcon,
   ScissorsIcon,
@@ -11,25 +11,62 @@ import {
 } from './Icons';
 
 function Auth() {
-  const [isLogin, setIsLogin] = useState(true);
+  const [mode, setMode] = useState('login'); // 'login' | 'signup' | 'forgot'
+  const [forgotStep, setForgotStep] = useState('request'); // 'request' | 'verify'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [devCodeHint, setDevCodeHint] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
-  const { signup, login } = useAuth();
+  const { signup, login, requestPasswordReset, resetPassword } = useAuth();
+
+  const isLogin = mode === 'login';
+  const isSignup = mode === 'signup';
+  const isForgot = mode === 'forgot';
+
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setError('');
+    setNotice('');
+    setShowPassword(false);
+    if (nextMode === 'forgot') {
+      setForgotStep('request');
+      setResetCode('');
+      setNewPassword('');
+      setDevCodeHint('');
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setNotice('');
     setLoading(true);
 
     try {
       if (isLogin) {
         await login(email, password);
-      } else {
+      } else if (isSignup) {
         await signup(name, email, password);
+      } else if (isForgot && forgotStep === 'request') {
+        const res = await requestPasswordReset(email);
+        setDevCodeHint(res.devResetCode || '');
+        setNotice(res.message || 'Reset code generated.');
+        setForgotStep('verify');
+      } else if (isForgot && forgotStep === 'verify') {
+        const res = await resetPassword(email, resetCode, newPassword);
+        setMode('login');
+        setPassword('');
+        setResetCode('');
+        setNewPassword('');
+        setDevCodeHint('');
+        setForgotStep('request');
+        setNotice(res.message || 'Password updated. You can now log in.');
       }
     } catch (err) {
       setError(err.response?.data?.error || 'Something went wrong');
@@ -49,10 +86,13 @@ function Auth() {
       <div className="auth-layout">
         <section className="auth-showcase">
           <div className="brand-pill">
-            <span className="brand-mark">
-              <PlayBrandIcon size={20} />
+            <span className="brand-mark learnex">
+              <LearnexMarkIcon size={26} />
             </span>
-            <span>YouTube Learning Assistant</span>
+            <span className="brand-wordmark">
+              <strong>Learnex</strong>
+              <small>CORE</small>
+            </span>
           </div>
 
           <h1 className="auth-hero-heading">
@@ -103,45 +143,53 @@ function Auth() {
             <div className="auth-card-header">
               <div className="auth-card-badge">
                 <SparklesIcon size={14} />
-                <span>{isLogin ? 'Welcome back' : 'Create your workspace'}</span>
+                <span>
+                  {isForgot
+                    ? 'Account recovery'
+                    : (isLogin ? 'Welcome back' : 'Create your workspace')}
+                </span>
               </div>
-              <h2>{isLogin ? 'Sign in to continue' : 'Start learning smarter'}</h2>
+              <h2>
+                {isForgot
+                  ? 'Reset your password'
+                  : (isLogin ? 'Sign in to continue' : 'Start learning smarter')}
+              </h2>
               <p>
-                {isLogin
-                  ? 'Access your saved videos, chat history, and study kits.'
-                  : 'Create a free account to save transcripts, notes, and quiz progress.'}
+                {isForgot
+                  ? (forgotStep === 'request'
+                    ? 'Enter your account email to generate a 6-digit reset code.'
+                    : 'Enter the 6-digit code and choose a new password.')
+                  : (isLogin
+                    ? 'Access your saved videos, chat history, and study kits.'
+                    : 'Create a free account to save transcripts, notes, and quiz progress.')}
               </p>
             </div>
 
-            <div className="auth-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isLogin}
-                className={`auth-tab ${isLogin ? 'active' : ''}`}
-                onClick={() => {
-                  setIsLogin(true);
-                  setError('');
-                }}
-              >
-                Login
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isLogin}
-                className={`auth-tab ${!isLogin ? 'active' : ''}`}
-                onClick={() => {
-                  setIsLogin(false);
-                  setError('');
-                }}
-              >
-                Sign Up
-              </button>
-            </div>
+            {!isForgot && (
+              <div className="auth-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isLogin}
+                  className={`auth-tab ${isLogin ? 'active' : ''}`}
+                  onClick={() => switchMode('login')}
+                >
+                  Login
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isSignup}
+                  className={`auth-tab ${isSignup ? 'active' : ''}`}
+                  onClick={() => switchMode('signup')}
+                >
+                  Sign Up
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="auth-form">
-              {!isLogin && (
+              {isSignup && (
                 <label className="field-group">
                   <span className="field-label">Full name</span>
                   <input
@@ -163,32 +211,98 @@ function Auth() {
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   className="auth-input"
+                  disabled={isForgot && forgotStep === 'verify'}
                   required
                 />
               </label>
 
-              <label className="field-group">
-                <span className="field-label">Password</span>
-                <div className="password-field">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    placeholder={isLogin ? 'Enter your password' : 'At least 6 characters'}
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    className="auth-input"
-                    minLength={!isLogin ? 6 : undefined}
-                    required
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle"
-                    onClick={() => setShowPassword(prev => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
-                  </button>
+              {!isForgot && (
+                <div className="field-group">
+                  <div className="field-label-row">
+                    <span className="field-label">Password</span>
+                    {isLogin && (
+                      <button
+                        type="button"
+                        className="forgot-password-btn"
+                        onClick={() => switchMode('forgot')}
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <div className="password-field">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder={isLogin ? 'Enter your password' : 'At least 6 characters'}
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      className="auth-input"
+                      minLength={isSignup ? 6 : undefined}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="password-toggle"
+                      onClick={() => setShowPassword(prev => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+                    </button>
+                  </div>
                 </div>
-              </label>
+              )}
+
+              {isForgot && forgotStep === 'verify' && (
+                <>
+                  {devCodeHint && (
+                    <div className="auth-info-banner">
+                      Reset code: <strong className="mono">{devCodeHint}</strong>
+                    </div>
+                  )}
+
+                  <label className="field-group">
+                    <span className="field-label">6-digit reset code</span>
+                    <input
+                      type="text"
+                      placeholder="123456"
+                      value={resetCode}
+                      onChange={e => setResetCode(e.target.value)}
+                      className="auth-input mono"
+                      maxLength={6}
+                      required
+                    />
+                  </label>
+
+                  <label className="field-group">
+                    <span className="field-label">New password</span>
+                    <div className="password-field">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="At least 6 characters"
+                        value={newPassword}
+                        onChange={e => setNewPassword(e.target.value)}
+                        className="auth-input"
+                        minLength={6}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle"
+                        onClick={() => setShowPassword(prev => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+                      </button>
+                    </div>
+                  </label>
+                </>
+              )}
+
+              {notice && (
+                <div className="auth-success" role="status">
+                  <span>{notice}</span>
+                </div>
+              )}
 
               {error && (
                 <div className="auth-error" role="alert">
@@ -199,8 +313,20 @@ function Auth() {
               <button type="submit" className="auth-submit-btn" disabled={loading}>
                 {loading
                   ? 'Please wait...'
-                  : (isLogin ? 'Login to Studio' : 'Create Account')}
+                  : (isForgot
+                    ? (forgotStep === 'request' ? 'Send Reset Code' : 'Update Password')
+                    : (isLogin ? 'Login to Studio' : 'Create Account'))}
               </button>
+
+              {isForgot && (
+                <button
+                  type="button"
+                  className="auth-back-btn"
+                  onClick={() => switchMode('login')}
+                >
+                  Back to Login
+                </button>
+              )}
             </form>
           </div>
         </section>

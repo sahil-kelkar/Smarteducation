@@ -1,6 +1,8 @@
-# Learnex-core
+![learnex-core logo](frontend/public/learnex-core-logo.png)
 
-AI-powered YouTube learning assistant to chat with videos, generate summaries, export PDF notes, practice MCQs and interview questions, and trim filler content.
+# learnex-core
+
+AI-powered learning assistant to chat with YouTube videos, generate summaries, export PDF notes, practice MCQs and interview questions, and trim filler content.
 
 Repo: https://github.com/sahil-kelkar/Smarteducation
 

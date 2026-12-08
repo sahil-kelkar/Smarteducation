@@ -1,11 +1,12 @@
 import { useAuth } from './AuthContext';
 import Auth from './Auth';
+import WelcomePage from './WelcomePage';
 import React, { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
 import './App.css';
 import { API_BASE } from './config';
 import {
-  PlayBrandIcon,
+  LearnexMarkIcon,
   SparklesIcon,
   LinkIcon,
   ChatIcon,
@@ -106,6 +107,16 @@ function App() {
   const [isGeneratingInterview, setIsGeneratingInterview] = useState(false);
 
   const [videoHistory, setVideoHistory] = useState([]);
+  const [showWelcome, setShowWelcome] = useState(
+    () => !sessionStorage.getItem('learnex_welcomed')
+  );
+
+  useEffect(() => {
+    if (!user) {
+      sessionStorage.removeItem('learnex_welcomed');
+      setShowWelcome(true);
+    }
+  }, [user]);
 
   useEffect(() => {
     if (token) {
@@ -136,6 +147,19 @@ function App() {
 
   if (!user) {
     return <Auth />;
+  }
+
+  if (showWelcome) {
+    return (
+      <WelcomePage
+        user={user}
+        onLogout={logout}
+        onContinue={() => {
+          sessionStorage.setItem('learnex_welcomed', '1');
+          setShowWelcome(false);
+        }}
+      />
+    );
   }
 
   const resetAllTools = () => {
@@ -543,12 +567,12 @@ function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand" onClick={stage === 'ready' ? handleClear : undefined} role={stage === 'ready' ? 'button' : undefined}>
-            <span className="brand-mark">
-              <PlayBrandIcon size={20} />
+            <span className="brand-mark learnex">
+              <LearnexMarkIcon size={28} />
             </span>
             <div className="brand-text">
-              <span className="brand-name">YouTube Learning Assistant</span>
-              <span className="brand-tag">AI Study Studio</span>
+              <span className="brand-name">Learnex</span>
+              <span className="brand-tag brand-core">CORE • AI Video Learning</span>
             </div>
           </div>
 
