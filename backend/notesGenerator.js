@@ -101,6 +101,7 @@ async function summarizeVideo(transcript) {
   const sampled = smartSample(transcript, 9000);
   console.log(`Generating summary via Groq (${sampled.length} chars)...`);
 
+
   const completion = await groq.chat.completions.create({
     messages: [
       {
