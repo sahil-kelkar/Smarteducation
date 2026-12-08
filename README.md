@@ -1,4 +1,4 @@
-# Smarteducation
+# Learnex-core
 
 AI-powered YouTube learning assistant to chat with videos, generate summaries, export PDF notes, practice MCQs and interview questions, and trim filler content.
 
