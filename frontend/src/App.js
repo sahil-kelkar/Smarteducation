@@ -1,7 +1,8 @@
 import { useAuth } from './AuthContext';
 import Auth from './Auth';
 import WelcomePage from './WelcomePage';
-import React, { useState, useRef, useEffect } from 'react';
+import RewardsModal from './RewardsModal';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import './App.css';
 import { API_BASE } from './config';
@@ -28,11 +29,12 @@ import {
   CopyIcon,
   ArrowUpRightIcon,
   ClockIcon,
-  ZapIcon
+  ZapIcon,
+  TrophyIcon
 } from './Icons';
 
 function App() {
-  const { token, user, loading, logout } = useAuth();
+  const { token, user, loading, logout, updateUserRewards, refreshRewards } = useAuth();
   const [activePlatform, setActivePlatform] = useState(() =>
     inferPlatformFromPath(window.location.pathname)
   );
@@ -77,8 +79,35 @@ function App() {
   const [showWelcome, setShowWelcome] = useState(
     () => !sessionStorage.getItem('learnex_welcomed')
   );
+  const [showRewardsModal, setShowRewardsModal] = useState(false);
+  const [xpToast, setXpToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
   const platform = PLATFORMS[activePlatform] || PLATFORMS.youtube;
+
+  const triggerRewardUpdate = useCallback((rewardData, reasonLabel) => {
+    if (!rewardData) return;
+    updateUserRewards(rewardData);
+    const pts = Number(rewardData.earnedPoints) || 0;
+    if (pts > 0) {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setXpToast({
+        id: Date.now(),
+        points: pts,
+        reason: reasonLabel,
+        newBadges: Array.isArray(rewardData.newBadges) ? rewardData.newBadges : []
+      });
+      toastTimerRef.current = setTimeout(() => {
+        setXpToast(null);
+      }, 3800);
+    }
+  }, [updateUserRewards]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!user) {
@@ -264,7 +293,7 @@ function App() {
       }]);
 
       try {
-        await axios.post(
+        const saveRes = await axios.post(
           `${API_BASE}/api/history/save`,
           {
             videoId: contentId,
@@ -276,6 +305,13 @@ function App() {
           },
           { headers: { Authorization: `Bearer ${token}` } }
         );
+
+        if (saveRes.data?.earnedPoints > 0) {
+          triggerRewardUpdate(
+            saveRes.data,
+            activePlatform === 'instagram' ? 'New Instagram Reel indexed' : 'New YouTube Video analyzed'
+          );
+        }
 
         const historyRes = await axios.get(`${API_BASE}/api/history/list`, {
           headers: { Authorization: `Bearer ${token}` }
@@ -493,12 +529,33 @@ function App() {
       const res = await axios.post(
         `${API_BASE}/api/notes`,
         { videoId, transcript },
-        { responseType: 'blob' }
+        {
+          responseType: 'blob',
+          headers: { Authorization: `Bearer ${token}` }
+        }
       );
       const blob = new Blob([res.data], { type: 'application/pdf' });
       const blobUrl = window.URL.createObjectURL(blob);
       setNotesBlobUrl(blobUrl);
       setNotesReady(true);
+
+      const earnedHeader = Number(res.headers['x-earned-points'] || 0);
+      if (earnedHeader > 0) {
+        let parsedNewBadges = [];
+        let parsedBadges;
+        try { parsedNewBadges = JSON.parse(res.headers['x-new-badges'] || '[]'); } catch {}
+        try { parsedBadges = JSON.parse(res.headers['x-badges'] || '[]'); } catch {}
+        triggerRewardUpdate({
+          earnedPoints: earnedHeader,
+          weeklyScore: Number(res.headers['x-weekly-score']),
+          totalScore: Number(res.headers['x-total-score']),
+          streakDays: Number(res.headers['x-streak-days'] || 0),
+          newBadges: parsedNewBadges,
+          badges: parsedBadges
+        }, 'Study Notes PDF generated');
+      } else {
+        refreshRewards();
+      }
     } catch (err) {
       setToolError('Failed to generate notes. Please try again.');
     } finally {
@@ -547,13 +604,33 @@ function App() {
     setUserAnswers(prev => ({ ...prev, [questionIndex]: option }));
   };
 
-  const handleSubmitQuiz = () => {
+  const handleSubmitQuiz = async () => {
     if (Object.keys(userAnswers).length < mcqs.mcqs.length) {
       setToolError('Please answer all questions before submitting the quiz.');
       return;
     }
     setToolError('');
     setShowResults(true);
+
+    const correctCount = mcqs.mcqs.filter((q, i) => userAnswers[i] === q.correct).length;
+    try {
+      const res = await axios.post(
+        `${API_BASE}/api/mcq/submit`,
+        {
+          videoId,
+          answers: userAnswers,
+          correctCount,
+          totalQuestions: mcqs.mcqs.length
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      triggerRewardUpdate(
+        res.data,
+        res.data.bonusAwarded ? 'MCQ Quiz + 80% Mastery Bonus' : 'MCQ Quiz completed'
+      );
+    } catch (err) {
+      console.log('Failed to record quiz reward points:', err.message);
+    }
   };
 
   const handleRetakeQuiz = () => {
@@ -580,6 +657,9 @@ function App() {
         { headers: { Authorization: `Bearer ${token}` } }
       );
       setInterviewQs(res.data);
+      if (res.data?.earnedPoints > 0) {
+        triggerRewardUpdate(res.data, 'Interview Prep drill completed');
+      }
     } catch (err) {
       setToolError('Failed to generate interview questions. Please try again.');
     } finally {
@@ -674,10 +754,27 @@ function App() {
               </button>
             )}
 
-            <div className="user-pill" title={user.email}>
+            <button
+              type="button"
+              className="score-pill"
+              onClick={() => setShowRewardsModal(true)}
+              title="Open Student Profile & Weekly Rewards"
+            >
+              <TrophyIcon size={14} />
+              <span className="score-pill-weekly">Weekly: {user.weeklyScore || 0} pts</span>
+              <span className="score-pill-sep">·</span>
+              <span className="score-pill-total">Total: {user.totalScore || 0} pts</span>
+            </button>
+
+            <button
+              type="button"
+              className="user-pill clickable"
+              onClick={() => setShowRewardsModal(true)}
+              title="View Student Profile & Rewards"
+            >
               <span className="user-avatar">{userInitial}</span>
               <span className="user-name">{user.name || user.email}</span>
-            </div>
+            </button>
 
             <button type="button" className="nav-btn danger" onClick={logout}>
               <LogoutIcon size={15} />
@@ -1469,6 +1566,30 @@ function App() {
           </div>
         )}
       </main>
+
+      {showRewardsModal && (
+        <RewardsModal
+          user={user}
+          token={token}
+          onClose={() => setShowRewardsModal(false)}
+          onRefreshRewards={refreshRewards}
+        />
+      )}
+
+      {xpToast && (
+        <div key={xpToast.id} className="xp-toast" role="status" aria-live="polite">
+          <span className="xp-toast-icon">
+            <TrophyIcon size={17} />
+          </span>
+          <div className="xp-toast-copy">
+            <strong>+{xpToast.points} XP Earned!</strong>
+            <span>
+              {xpToast.reason}
+              {xpToast.newBadges?.length > 0 && ` · Badge: ${xpToast.newBadges.join(', ')}`}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

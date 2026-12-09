@@ -1,4 +1,4 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import React, { createContext, useState, useContext, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { API_BASE } from './config';
 
@@ -45,6 +45,36 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
+  const updateUserRewards = useCallback((rewardData) => {
+    if (!rewardData) return;
+    setUser(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        weeklyScore: typeof rewardData.weeklyScore === 'number' ? rewardData.weeklyScore : prev.weeklyScore,
+        totalScore: typeof rewardData.totalScore === 'number' ? rewardData.totalScore : prev.totalScore,
+        weekStartDate: rewardData.weekStartDate || prev.weekStartDate,
+        nextResetDate: rewardData.nextResetDate || prev.nextResetDate,
+        weeklyGoal: rewardData.weeklyGoal || prev.weeklyGoal,
+        streakDays: typeof rewardData.streakDays === 'number' ? rewardData.streakDays : prev.streakDays,
+        badges: Array.isArray(rewardData.badges) ? rewardData.badges : prev.badges
+      };
+    });
+  }, []);
+
+  const refreshRewards = useCallback(async () => {
+    if (!token) return null;
+    try {
+      const res = await axios.get(`${API_BASE}/api/user/rewards`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      updateUserRewards(res.data);
+      return res.data;
+    } catch {
+      return null;
+    }
+  }, [token, updateUserRewards]);
+
   const requestPasswordReset = async (email) => {
     const res = await axios.post(`${API_BASE}/api/auth/forgot-password`, { email });
     return res.data;
@@ -61,7 +91,18 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, token, loading, signup, login, logout, requestPasswordReset, resetPassword }}
+      value={{
+        user,
+        token,
+        loading,
+        signup,
+        login,
+        logout,
+        updateUserRewards,
+        refreshRewards,
+        requestPasswordReset,
+        resetPassword
+      }}
     >
       {children}
     </AuthContext.Provider>

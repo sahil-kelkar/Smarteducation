@@ -4,6 +4,7 @@ const router = express.Router();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { checkAndResetWeeklyScore, formatUserPayload } = require('../rewards');
 
 // Signup
 router.post('/signup', async (req, res) => {
@@ -41,7 +42,7 @@ router.post('/signup', async (req, res) => {
 
     res.json({
       token,
-      user: { id: user._id, name: user.name, email: user.email }
+      user: formatUserPayload(user)
     });
   } catch (err) {
     console.error(err);
@@ -69,6 +70,8 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ error: 'Invalid email or password' });
     }
 
+    await checkAndResetWeeklyScore(user);
+
     const token = jwt.sign(
       { userId: user._id },
       process.env.JWT_SECRET,
@@ -77,7 +80,7 @@ router.post('/login', async (req, res) => {
 
     res.json({
       token,
-      user: { id: user._id, name: user.name, email: user.email }
+      user: formatUserPayload(user)
     });
   } catch (err) {
     console.error(err);
@@ -92,7 +95,8 @@ router.get('/me', require('../middleware/auth'), async (req, res) => {
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
     }
-    res.json({ user });
+    await checkAndResetWeeklyScore(user);
+    res.json({ user: formatUserPayload(user) });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch user' });
   }
