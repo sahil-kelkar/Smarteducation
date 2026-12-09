@@ -7,6 +7,11 @@ const videoHistorySchema = new mongoose.Schema({
     required: true
   },
   videoId: { type: String, required: true },
+  platform: {
+    type: String,
+    enum: ['youtube', 'instagram'],
+    default: 'youtube'
+  },
   title: String,
   url: String,
   transcript: String,

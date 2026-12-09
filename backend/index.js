@@ -28,6 +28,9 @@ const { generateAnswer } = require('./chat');
 const { generateStructuredNotes, summarizeVideo, generatePDF } = require('./notesGenerator');
 const { generateMCQs } = require('./mcqGenerator');
 const { generateInterviewQuestions } = require('./interviewGenerator');
+const {
+  extractInstagramContent
+} = require('./socialExtractor');
 const app = express();
 const allowedOrigins = [
   'http://localhost:3000',
@@ -170,6 +173,16 @@ app.post('/api/extract', async (req, res) => {
   } catch (err) {
     console.error('Supadata fetch error:', err.message);
     res.status(500).json({ error: 'Could not fetch transcript. Make sure the video has captions.' });
+  }
+});
+
+app.post('/api/extract/instagram', async (req, res) => {
+  try {
+    const result = await extractInstagramContent(req.body || {});
+    res.json(result);
+  } catch (err) {
+    console.error('Instagram extract error:', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
 
@@ -326,7 +339,7 @@ app.post('/api/notes', async (req, res) => {
     const pdfBuffer = await generatePDF(structuredNotes);
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="study-notes-${videoId}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="learnex-core-notes-${videoId}.pdf"`);
     res.setHeader('Content-Length', pdfBuffer.length);
     res.send(pdfBuffer);
 
@@ -407,7 +420,7 @@ app.post('/api/trim', authMiddleware, async (req, res) => {
 
 // Save video to user's history (protected route)
 app.post('/api/history/save', authMiddleware, async (req, res) => {
-  const { videoId, title, url, transcript, rawTranscript } = req.body;
+  const { videoId, platform = 'youtube', title, url, transcript, rawTranscript } = req.body;
 
   try {
     const existing = await VideoHistory.findOne({ userId: req.userId, videoId });
@@ -418,6 +431,7 @@ app.post('/api/history/save', authMiddleware, async (req, res) => {
     await VideoHistory.create({
       userId: req.userId,
       videoId,
+      platform,
       title,
       url,
       transcript,
@@ -436,7 +450,7 @@ app.get('/api/history/list', authMiddleware, async (req, res) => {
   try {
     const history = await VideoHistory.find({ userId: req.userId })
       .sort({ createdAt: -1 })
-      .limit(10);
+      .limit(25);
     res.json({ history });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch history' });

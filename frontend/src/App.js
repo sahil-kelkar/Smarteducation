@@ -6,6 +6,11 @@ import axios from 'axios';
 import './App.css';
 import { API_BASE } from './config';
 import {
+  PLATFORMS,
+  inferPlatformFromPath,
+  inferPlatformFromHistoryItem
+} from './platformConfig';
+import {
   LearnexMarkIcon,
   SparklesIcon,
   LinkIcon,
@@ -26,56 +31,18 @@ import {
   ZapIcon
 } from './Icons';
 
-const QUICK_PROMPTS = [
-  'Summarize the core ideas in 5 bullet points',
-  'Explain the hardest concept in simple terms',
-  'What examples or frameworks are discussed?'
-];
-
-const FEATURES = [
-  {
-    icon: <ChatIcon size={19} />,
-    tone: 'crimson',
-    title: 'Grounded Video Chat',
-    desc: 'Vector-indexed RAG answers pulled strictly from the transcript with follow-up memory.'
-  },
-  {
-    icon: <FileTextIcon size={19} />,
-    tone: 'indigo',
-    title: 'Structured Summaries',
-    desc: 'Condense hour-long lectures into clear, scannable takeaways in seconds.'
-  },
-  {
-    icon: <BookOpenIcon size={19} />,
-    tone: 'emerald',
-    title: 'PDF Study Notes',
-    desc: 'Generate downloadable exam-ready notes with headings, formulas, and key terms.'
-  },
-  {
-    icon: <CheckCircleIcon size={19} />,
-    tone: 'amber',
-    title: 'Interactive MCQ Quiz',
-    desc: 'Test comprehension immediately with instant scoring and per-question explanations.'
-  },
-  {
-    icon: <BriefcaseIcon size={19} />,
-    tone: 'indigo',
-    title: 'Interview Prep',
-    desc: 'Practice Basic, Intermediate, and Advanced questions tailored to the video topic.'
-  },
-  {
-    icon: <ScissorsIcon size={19} />,
-    tone: 'crimson',
-    title: 'Smart Video Trimmer',
-    desc: 'Detect filler intros, sponsors, and fluff to watch only high-value timestamps.'
-  }
-];
-
 function App() {
   const { token, user, loading, logout } = useAuth();
+  const [activePlatform, setActivePlatform] = useState(() =>
+    inferPlatformFromPath(window.location.pathname)
+  );
   const [url, setUrl] = useState('');
+  const [manualContent, setManualContent] = useState('');
+  const [showManualInput, setShowManualInput] = useState(false);
+
   const [videoId, setVideoId] = useState(null);
   const [videoTitle, setVideoTitle] = useState('');
+  const [sourceMeta, setSourceMeta] = useState(null);
   const [messages, setMessages] = useState([]);
   const [question, setQuestion] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -111,12 +78,26 @@ function App() {
     () => !sessionStorage.getItem('learnex_welcomed')
   );
 
+  const platform = PLATFORMS[activePlatform] || PLATFORMS.youtube;
+
   useEffect(() => {
     if (!user) {
       sessionStorage.removeItem('learnex_welcomed');
       setShowWelcome(true);
     }
   }, [user]);
+
+  useEffect(() => {
+    document.title = `Learnex — ${platform.name}`;
+  }, [platform.name]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setActivePlatform(inferPlatformFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     if (token) {
@@ -149,19 +130,6 @@ function App() {
     return <Auth />;
   }
 
-  if (showWelcome) {
-    return (
-      <WelcomePage
-        user={user}
-        onLogout={logout}
-        onContinue={() => {
-          sessionStorage.setItem('learnex_welcomed', '1');
-          setShowWelcome(false);
-        }}
-      />
-    );
-  }
-
   const resetAllTools = () => {
     setSummary('');
     setCopiedSummary(false);
@@ -176,16 +144,70 @@ function App() {
     setActiveTab('chat');
   };
 
+  const resetWorkspaceState = () => {
+    setUrl('');
+    setManualContent('');
+    setShowManualInput(false);
+    setVideoId(null);
+    setVideoTitle('');
+    setSourceMeta(null);
+    setMessages([]);
+    setQuestion('');
+    setError('');
+    setStage('idle');
+    setTranscript('');
+    setRawTranscript([]);
+    resetAllTools();
+  };
+
+  const handleSelectPlatform = (nextId) => {
+    if (!PLATFORMS[nextId] || isProcessing) return;
+    const nextCfg = PLATFORMS[nextId];
+    if (window.location.pathname !== nextCfg.path) {
+      window.history.pushState({}, '', nextCfg.path);
+    }
+    if (nextId !== activePlatform) {
+      setActivePlatform(nextId);
+      resetWorkspaceState();
+    }
+  };
+
+  if (showWelcome) {
+    return (
+      <WelcomePage
+        user={user}
+        onLogout={logout}
+        onContinue={() => {
+          sessionStorage.setItem('learnex_welcomed', '1');
+          setShowWelcome(false);
+        }}
+        onSelectPlatform={(platformId) => {
+          sessionStorage.setItem('learnex_welcomed', '1');
+          setShowWelcome(false);
+          handleSelectPlatform(platformId);
+        }}
+      />
+    );
+  }
+
   const handleAnalyze = async () => {
-    if (!url.trim()) return;
+    const trimmedUrl = url.trim();
+    const trimmedManual = manualContent.trim();
+
+    if (activePlatform === 'youtube' && !trimmedUrl) return;
+    if (activePlatform !== 'youtube' && !trimmedUrl && !trimmedManual) return;
+
     setError('');
     setToolError('');
 
-    const existingVideo = videoHistory.find(v => v.url === url.trim());
-    if (existingVideo) {
-      console.log('Video already in history, reusing cached data');
-      await handleSwitchVideo(existingVideo);
-      return;
+    if (trimmedUrl && !trimmedManual) {
+      const existingItem = videoHistory.find(
+        v => v.url === trimmedUrl && inferPlatformFromHistoryItem(v) === activePlatform
+      );
+      if (existingItem) {
+        await handleSwitchVideo(existingItem);
+        return;
+      }
     }
 
     setIsProcessing(true);
@@ -194,19 +216,42 @@ function App() {
     resetAllTools();
 
     try {
-      const extractRes = await axios.post(`${API_BASE}/api/extract`, { url });
-      const { videoId: vid, transcript: extractedTranscript, rawTranscript: extractedRaw } = extractRes.data;
-      const title = `Video: ${vid}`;
+      const payload = activePlatform === 'youtube'
+        ? { url: trimmedUrl }
+        : { url: trimmedUrl, manualContent: trimmedManual };
 
-      setVideoId(vid);
-      setVideoTitle(title);
+      const extractRes = await axios.post(`${API_BASE}${platform.extractEndpoint}`, payload);
+      const {
+        videoId: contentId,
+        transcript: extractedTranscript,
+        rawTranscript: extractedRaw = [],
+        title: extractedTitle,
+        shortcode,
+        mediaType,
+        wordCount
+      } = extractRes.data;
+
+      const resolvedTitle = extractedTitle || (
+        activePlatform === 'youtube' ? `Video: ${contentId}` : `${platform.navLabel}: ${contentId}`
+      );
+      const resolvedUrl = extractRes.data.url || trimmedUrl || `${activePlatform}://${contentId}`;
+      const computedWords = wordCount || extractedTranscript.split(/\s+/).filter(Boolean).length;
+
+      setVideoId(contentId);
+      setVideoTitle(resolvedTitle);
       setTranscript(extractedTranscript);
       setRawTranscript(extractedRaw);
+      setSourceMeta({
+        shortcode: shortcode || null,
+        mediaType: mediaType || 'reel',
+        wordCount: computedWords,
+        url: resolvedUrl
+      });
       setStage('processing');
 
       await axios.post(
         `${API_BASE}/api/process`,
-        { videoId: vid, transcript: extractedTranscript },
+        { videoId: contentId, transcript: extractedTranscript },
         { headers: { Authorization: `Bearer ${token}` } }
       );
 
@@ -214,14 +259,21 @@ function App() {
       setActiveTab('chat');
       setMessages([{
         role: 'assistant',
-        content: 'Video analyzed and indexed. Ask anything about the transcript or launch a study tool from the left panel.',
+        content: `${platform.name} indexed this content (${computedWords} words). Ask anything or launch a study tool from the left panel.`,
         timestamp: new Date()
       }]);
 
       try {
         await axios.post(
           `${API_BASE}/api/history/save`,
-          { videoId: vid, title, url, transcript: extractedTranscript, rawTranscript: extractedRaw },
+          {
+            videoId: contentId,
+            platform: activePlatform,
+            title: resolvedTitle,
+            url: resolvedUrl,
+            transcript: extractedTranscript,
+            rawTranscript: extractedRaw
+          },
           { headers: { Authorization: `Bearer ${token}` } }
         );
 
@@ -234,6 +286,9 @@ function App() {
       }
     } catch (err) {
       setError(err.response?.data?.error || 'Something went wrong. Please try again.');
+      if (platform.supportsManualText) {
+        setShowManualInput(true);
+      }
       setStage('idle');
     } finally {
       setIsProcessing(false);
@@ -243,14 +298,31 @@ function App() {
   const handleSwitchVideo = async (historyItem) => {
     if (historyItem.videoId === videoId) return;
 
+    const itemPlatform = inferPlatformFromHistoryItem(historyItem);
+    if (itemPlatform !== activePlatform) {
+      const cfg = PLATFORMS[itemPlatform];
+      if (window.location.pathname !== cfg.path) {
+        window.history.pushState({}, '', cfg.path);
+      }
+      setActivePlatform(itemPlatform);
+    }
+
     setError('');
     resetAllTools();
     setMessages([]);
-    setUrl(historyItem.url);
+    const isInternalUri = /^instagram:\/\//i.test(historyItem.url || '');
+    setUrl(isInternalUri ? '' : (historyItem.url || ''));
+    setManualContent('');
     setVideoId(historyItem.videoId);
-    setVideoTitle(historyItem.title);
+    setVideoTitle(historyItem.title || historyItem.videoId);
     setTranscript(historyItem.transcript);
-    setRawTranscript(historyItem.rawTranscript);
+    setRawTranscript(historyItem.rawTranscript || []);
+    setSourceMeta({
+      shortcode: historyItem.videoId?.startsWith('ig_') ? historyItem.videoId.replace(/^ig_/, '') : null,
+      mediaType: historyItem.url?.includes('/p/') ? 'p' : 'reel',
+      wordCount: (historyItem.transcript || '').split(/\s+/).filter(Boolean).length,
+      url: historyItem.url
+    });
     setStage('processing');
     setIsProcessing(true);
 
@@ -281,7 +353,7 @@ function App() {
       } else {
         setMessages([{
           role: 'assistant',
-          content: `Switched to ${historyItem.title}. Ask anything about this video.`,
+          content: `Switched to ${historyItem.title}. Ask anything about this content.`,
           timestamp: new Date()
         }]);
       }
@@ -291,7 +363,7 @@ function App() {
       if (cached.interviewQuestions) setInterviewQs(cached.interviewQuestions);
       if (cached.trimResult) setTrimResult(cached.trimResult);
     } catch (err) {
-      setError('Failed to switch video. Please try again.');
+      setError('Failed to switch item. Please try again.');
       setStage('idle');
     } finally {
       setIsProcessing(false);
@@ -437,7 +509,7 @@ function App() {
   const handleDownloadNotes = () => {
     const link = document.createElement('a');
     link.href = notesBlobUrl;
-    link.download = `study-notes-${videoId}.pdf`;
+    link.download = `learnex-core-notes-${videoId}.pdf`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -527,20 +599,17 @@ function App() {
         // Continue clearing client state even if server clear fails
       }
     }
-    setUrl('');
-    setVideoId(null);
-    setVideoTitle('');
-    setMessages([]);
-    setQuestion('');
-    setError('');
-    setStage('idle');
-    setTranscript('');
-    setRawTranscript([]);
-    resetAllTools();
+    resetWorkspaceState();
   };
 
   const userInitial = (user.name || user.email || 'U').trim().charAt(0).toUpperCase();
-  const shortVideoId = videoTitle ? videoTitle.replace('Video: ', '') : videoId;
+  const shortContentId = videoTitle ? videoTitle.replace(/^Video:\s*/, '') : videoId;
+  const platformHistory = videoHistory.filter(
+    v => inferPlatformFromHistoryItem(v) === activePlatform
+  );
+  const canAnalyze = activePlatform === 'youtube'
+    ? Boolean(url.trim())
+    : Boolean(url.trim() || manualContent.trim());
 
   const availableTabs = [
     { id: 'chat', label: 'AI Chat', icon: <ChatIcon size={15} />, always: true },
@@ -548,7 +617,12 @@ function App() {
     { id: 'notes', label: 'PDF Notes', icon: <BookOpenIcon size={15} />, visible: Boolean(notesReady || isGeneratingNotes) },
     { id: 'mcqs', label: 'MCQ Quiz', icon: <CheckCircleIcon size={15} />, visible: Boolean(mcqs || isGeneratingMcqs) },
     { id: 'interview', label: 'Interview', icon: <BriefcaseIcon size={15} />, visible: Boolean(interviewQs || isGeneratingInterview) },
-    { id: 'trim', label: 'Smart Trim', icon: <ScissorsIcon size={15} />, visible: Boolean(trimResult || isTrimming) }
+    {
+      id: 'trim',
+      label: 'Smart Trim',
+      icon: <ScissorsIcon size={15} />,
+      visible: platform.supportsTrim && Boolean(trimResult || isTrimming)
+    }
   ].filter(t => t.always || t.visible);
 
   const mcqScore = mcqs?.mcqs
@@ -556,7 +630,7 @@ function App() {
     : 0;
 
   return (
-    <div className="app">
+    <div className="app" data-platform={activePlatform}>
       <div className="studio-backdrop" aria-hidden="true">
         <div className="backdrop-glow glow-crimson"></div>
         <div className="backdrop-glow glow-indigo"></div>
@@ -572,15 +646,31 @@ function App() {
             </span>
             <div className="brand-text">
               <span className="brand-name">Learnex</span>
-              <span className="brand-tag brand-core">CORE • AI Video Learning</span>
+              <span className="brand-tag brand-core">{platform.tagline}</span>
             </div>
           </div>
+
+          <nav className="platform-switcher" aria-label="Learning Assistant Pages">
+            {Object.values(PLATFORMS).map(item => (
+              <button
+                type="button"
+                key={item.id}
+                className={`platform-pill ${activePlatform === item.id ? 'active' : ''}`}
+                data-target={item.id}
+                onClick={() => handleSelectPlatform(item.id)}
+                disabled={isProcessing}
+              >
+                {item.renderIcon(15)}
+                <span>{item.navLabel}</span>
+              </button>
+            ))}
+          </nav>
 
           <div className="topbar-actions">
             {videoId && (
               <button type="button" className="nav-btn ghost" onClick={handleClear}>
                 <PlusIcon size={15} />
-                <span>New Video</span>
+                <span>New Session</span>
               </button>
             )}
 
@@ -597,16 +687,16 @@ function App() {
         </div>
       </header>
 
-      {/* RECENT VIDEOS STRIP */}
-      {videoHistory.length > 0 && (
+      {/* RECENT ITEMS STRIP */}
+      {platformHistory.length > 0 && (
         <div className="history-strip">
           <div className="history-strip-inner">
             <span className="history-title">
               <ClockIcon size={14} />
-              <span>Recent videos</span>
+              <span>Recent {platform.navLabel}</span>
             </span>
             <div className="history-chips">
-              {videoHistory.map((v, idx) => (
+              {platformHistory.map((v, idx) => (
                 <button
                   type="button"
                   key={v.videoId || idx}
@@ -615,7 +705,7 @@ function App() {
                   disabled={isProcessing}
                 >
                   <span className="chip-dot"></span>
-                  <span className="mono">{v.title.replace('Video: ', '')}</span>
+                  <span className="mono">{(v.title || v.videoId).replace(/^Video:\s*/, '')}</span>
                 </button>
               ))}
             </div>
@@ -626,23 +716,21 @@ function App() {
       <main className="main-container">
         {/* LANDING / IDLE VIEW */}
         {stage === 'idle' && (
-          <div className="landing-view">
+          <div className="landing-view" key={activePlatform}>
             <section className="hero-panel">
               <div className="hero-eyebrow">
                 <SparklesIcon size={14} />
-                <span>RAG Search • Gemini &amp; Llama • PDF Notes</span>
+                <span>{platform.eyebrow}</span>
               </div>
 
               <h1 className="hero-title">
-                Chat with any <span className="heading-accent">YouTube video</span>
+                {platform.heroTitlePrefix}{' '}
+                <span className="heading-accent">{platform.heroTitleAccent}</span>
                 <br />
-                and master it in minutes.
+                {platform.heroTitleSuffix}
               </h1>
 
-              <p className="hero-subtitle">
-                Paste a YouTube URL to index its transcript. Ask questions, export structured
-                revision notes, quiz yourself, and skip sponsor fluff automatically.
-              </p>
+              <p className="hero-subtitle">{platform.heroSubtitle}</p>
 
               <div className="command-bar">
                 <div className="command-input-wrap">
@@ -652,7 +740,7 @@ function App() {
                   <input
                     type="text"
                     className="command-input"
-                    placeholder="Paste YouTube URL (youtube.com/watch?v=... or youtu.be/...)"
+                    placeholder={platform.urlPlaceholder}
                     value={url}
                     onChange={e => setUrl(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && handleAnalyze()}
@@ -663,28 +751,50 @@ function App() {
                   type="button"
                   className="primary-cta"
                   onClick={handleAnalyze}
-                  disabled={isProcessing || !url.trim()}
+                  disabled={isProcessing || !canAnalyze}
                 >
                   <ZapIcon size={16} />
-                  <span>Analyze Video</span>
+                  <span>{platform.analyzeLabel}</span>
                 </button>
               </div>
+
+              {platform.supportsManualText && (
+                <div className="manual-box">
+                  <button
+                    type="button"
+                    className="manual-toggle"
+                    onClick={() => setShowManualInput(prev => !prev)}
+                  >
+                    <span>{showManualInput ? 'Hide text input' : `+ ${platform.manualToggleLabel}`}</span>
+                  </button>
+
+                  {showManualInput && (
+                    <textarea
+                      className="manual-textarea"
+                      rows={4}
+                      placeholder={platform.manualPlaceholder}
+                      value={manualContent}
+                      onChange={e => setManualContent(e.target.value)}
+                      disabled={isProcessing}
+                    />
+                  )}
+                </div>
+              )}
 
               {error && <div className="inline-alert error">{error}</div>}
 
               <div className="stack-pills">
-                <span>Vector Embeddings</span>
-                <span>•</span>
-                <span>Source-Grounded Chat</span>
-                <span>•</span>
-                <span>PDF Export</span>
-                <span>•</span>
-                <span>Multi-Video History</span>
+                {platform.stackPills.map((pill, idx) => (
+                  <React.Fragment key={pill}>
+                    {idx > 0 && <span>•</span>}
+                    <span>{pill}</span>
+                  </React.Fragment>
+                ))}
               </div>
             </section>
 
             <section className="bento-grid">
-              {FEATURES.map((f, idx) => (
+              {platform.features.map((f, idx) => (
                 <article key={idx} className="bento-card">
                   <div className={`bento-icon ${f.tone}`}>{f.icon}</div>
                   <h3>{f.title}</h3>
@@ -701,12 +811,16 @@ function App() {
             <div className="processing-card">
               <div className="processing-badge">
                 <span className="spinner"></span>
-                <span>{stage === 'extracting' ? 'Step 1 of 2 — Extracting Captions' : 'Step 2 of 2 — Building Vector Index'}</span>
+                <span>
+                  {stage === 'extracting'
+                    ? `Step 1 of 2 — Extracting ${platform.navLabel} Content`
+                    : 'Step 2 of 2 — Building Vector Index'}
+                </span>
               </div>
 
-              <h2>Preparing your study studio</h2>
+              <h2>Preparing your {platform.navLabel} studio</h2>
               <p className="processing-sub">
-                Reading transcript chunks and generating semantic embeddings for fast Q&amp;A.
+                Reading content chunks and generating semantic embeddings for fast Q&amp;A.
               </p>
 
               <div className="progress-track">
@@ -717,8 +831,8 @@ function App() {
                 <div className={`pipeline-step ${stage === 'extracting' ? 'active' : 'done'}`}>
                   <span className="step-indicator">1</span>
                   <div>
-                    <strong>Extract Transcript</strong>
-                    <span>Fetching &amp; cleaning video captions</span>
+                    <strong>Extract {platform.navLabel} Content</strong>
+                    <span>Fetching &amp; cleaning text for indexing</span>
                   </div>
                 </div>
                 <div className={`pipeline-step ${stage === 'processing' ? 'active' : ''}`}>
@@ -753,7 +867,7 @@ function App() {
                   <input
                     type="text"
                     className="command-input"
-                    placeholder="Analyze another YouTube URL..."
+                    placeholder={`Analyze another ${platform.navLabel} link...`}
                     value={url}
                     onChange={e => setUrl(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && handleAnalyze()}
@@ -764,7 +878,7 @@ function App() {
                   type="button"
                   className="primary-cta compact"
                   onClick={handleAnalyze}
-                  disabled={isProcessing || !url.trim()}
+                  disabled={isProcessing || !canAnalyze}
                 >
                   <ZapIcon size={15} />
                   <span>Analyze</span>
@@ -774,26 +888,60 @@ function App() {
             </div>
 
             <div className="studio-grid">
-              {/* LEFT SIDEBAR: VIDEO PLAYER + TOOLKIT */}
+              {/* LEFT SIDEBAR: PLATFORM PREVIEW + TOOLKIT */}
               <aside className="studio-sidebar">
                 <div className="video-card">
-                  <div className="video-frame">
-                    <iframe
-                      src={`https://www.youtube.com/embed/${videoId}`}
-                      title={`YouTube player ${videoId}`}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  </div>
+                  {activePlatform === 'youtube' && (
+                    <div className="video-frame">
+                      <iframe
+                        src={`https://www.youtube.com/embed/${videoId}`}
+                        title={`YouTube player ${videoId}`}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    </div>
+                  )}
+
+                  {activePlatform === 'instagram' && (
+                    <div className="source-preview-card">
+                      {sourceMeta?.shortcode && (
+                        <div className="ig-embed-frame">
+                          <iframe
+                            src={`https://www.instagram.com/${sourceMeta.mediaType || 'reel'}/${sourceMeta.shortcode}/embed`}
+                            title={`Instagram ${sourceMeta.shortcode}`}
+                            allowTransparency="true"
+                          />
+                        </div>
+                      )}
+                      <div className="source-snippet">
+                        <span className="snippet-label">Indexed Reel / Post Text</span>
+                        <p>{transcript.slice(0, 220)}{transcript.length > 220 ? '...' : ''}</p>
+                      </div>
+                      {sourceMeta?.url && sourceMeta.url.startsWith('http') && (
+                        <a
+                          href={sourceMeta.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="external-link-btn"
+                        >
+                          <span>Open on Instagram</span>
+                          <ArrowUpRightIcon size={14} />
+                        </a>
+                      )}
+                    </div>
+                  )}
+
                   <div className="video-meta">
                     <div className="status-pill">
                       <span className="pulse-dot"></span>
                       <span>Indexed &amp; Ready</span>
                     </div>
-                    <span className="video-id-chip mono">{shortVideoId}</span>
+                    <span className="video-id-chip mono">{shortContentId}</span>
                   </div>
                   <p className="video-tip">
-                    Best Notes &amp; MCQ quality on videos under 30 minutes.
+                    {activePlatform === 'youtube'
+                      ? 'Best Notes & MCQ quality on videos under 30 minutes.'
+                      : `Use AI Chat, Summary, PDF Notes, MCQs, and Interview Prep for this ${platform.navLabel} session.`}
                   </p>
                 </div>
 
@@ -884,25 +1032,27 @@ function App() {
                       ) : null}
                     </button>
 
-                    <button
-                      type="button"
-                      className={`tool-btn ${activeTab === 'trim' ? 'selected' : ''}`}
-                      onClick={() => handleTrim(false)}
-                      disabled={isTrimming}
-                    >
-                      <span className="tool-icon crimson">
-                        <ScissorsIcon size={16} />
-                      </span>
-                      <span className="tool-copy">
-                        <strong>Smart Trim</strong>
-                        <small>{trimResult ? `${trimResult.timeSavedPercent}% fluff removed` : 'Skip sponsors & intros'}</small>
-                      </span>
-                      {isTrimming ? (
-                        <span className="spinner sm"></span>
-                      ) : trimResult ? (
-                        <span className="ready-dot"></span>
-                      ) : null}
-                    </button>
+                    {platform.supportsTrim && rawTranscript?.length > 0 && (
+                      <button
+                        type="button"
+                        className={`tool-btn ${activeTab === 'trim' ? 'selected' : ''}`}
+                        onClick={() => handleTrim(false)}
+                        disabled={isTrimming}
+                      >
+                        <span className="tool-icon crimson">
+                          <ScissorsIcon size={16} />
+                        </span>
+                        <span className="tool-copy">
+                          <strong>Smart Trim</strong>
+                          <small>{trimResult ? `${trimResult.timeSavedPercent}% fluff removed` : 'Skip sponsors & intros'}</small>
+                        </span>
+                        {isTrimming ? (
+                          <span className="spinner sm"></span>
+                        ) : trimResult ? (
+                          <span className="ready-dot"></span>
+                        ) : null}
+                      </button>
+                    )}
                   </div>
                 </div>
               </aside>
@@ -955,7 +1105,7 @@ function App() {
 
                       {messages.length === 1 && !isAsking && (
                         <div className="quick-prompts">
-                          {QUICK_PROMPTS.map((prompt, i) => (
+                          {platform.quickPrompts.map((prompt, i) => (
                             <button
                               type="button"
                               key={i}
@@ -988,7 +1138,7 @@ function App() {
                       <div className="composer-box">
                         <textarea
                           className="composer-input"
-                          placeholder="Ask anything about the video transcript..."
+                          placeholder={`Ask anything about this ${platform.navLabel} content...`}
                           value={question}
                           onChange={e => setQuestion(e.target.value)}
                           onKeyDown={handleKeyDown}
@@ -1015,8 +1165,8 @@ function App() {
                   <div className="tool-panel">
                     <div className="panel-header">
                       <div>
-                        <h3>Video Summary</h3>
-                        <p>Structured key points extracted from the video</p>
+                        <h3>Summary</h3>
+                        <p>Structured key points extracted from this {platform.navLabel} content</p>
                       </div>
                       <div className="panel-actions">
                         {summary && (
@@ -1077,7 +1227,7 @@ function App() {
                         <div className="notes-icon-wrap">
                           <BookOpenIcon size={28} />
                         </div>
-                        <h4>study-notes-{videoId}.pdf</h4>
+                        <h4>learnex-core-notes-{videoId}.pdf</h4>
                         <p>Your formatted study notes PDF is compiled and ready to download.</p>
                         <button type="button" className="primary-cta" onClick={handleDownloadNotes}>
                           <DownloadIcon size={16} />
@@ -1110,7 +1260,7 @@ function App() {
                     {isGeneratingMcqs ? (
                       <div className="panel-skeleton">
                         <span className="spinner"></span>
-                        <p>Creating quiz questions from the video...</p>
+                        <p>Creating quiz questions...</p>
                       </div>
                     ) : mcqs ? (
                       <>
@@ -1244,7 +1394,7 @@ function App() {
                   </div>
                 )}
 
-                {/* TAB: SMART TRIM */}
+                {/* TAB: SMART TRIM (YouTube) */}
                 {activeTab === 'trim' && (
                   <div className="tool-panel">
                     <div className="panel-header">

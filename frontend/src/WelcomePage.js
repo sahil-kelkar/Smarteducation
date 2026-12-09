@@ -1,4 +1,5 @@
 import React from 'react';
+import { PLATFORMS } from './platformConfig';
 import {
   LearnexMarkIcon,
   SparklesIcon,
@@ -16,14 +17,14 @@ const WORKFLOW_STEPS = [
     icon: <ChatIcon size={18} />,
     tone: 'teal',
     title: 'Grounded RAG Chat',
-    desc: 'Semantic vector indexing across the full transcript for accurate, cited Q&A.'
+    desc: 'Semantic vector indexing across YouTube and Instagram content.'
   },
   {
     step: '02',
     icon: <BookOpenIcon size={18} />,
     tone: 'indigo',
     title: 'Summaries & PDF Notes',
-    desc: 'Condense lectures into structured takeaways and downloadable revision PDFs.'
+    desc: 'Condense lectures and reels into structured takeaways and revision PDFs.'
   },
   {
     step: '03',
@@ -37,11 +38,11 @@ const WORKFLOW_STEPS = [
     icon: <ScissorsIcon size={18} />,
     tone: 'amber',
     title: 'Smart Video Trimmer',
-    desc: 'Automatically cut intros, sponsors, and filler to watch only high-signal parts.'
+    desc: 'Automatically cut intros, sponsors, and filler on YouTube videos.'
   }
 ];
 
-function WelcomePage({ user, onContinue, onLogout }) {
+function WelcomePage({ user, onContinue, onSelectPlatform, onLogout }) {
   const userLabel = user.name || user.email;
   const userInitial = (userLabel || 'U').trim().charAt(0).toUpperCase();
 
@@ -60,7 +61,7 @@ function WelcomePage({ user, onContinue, onLogout }) {
           </span>
           <div className="brand-text">
             <span className="brand-name">Learnex</span>
-            <span className="brand-tag brand-core">CORE • AI Video Learning</span>
+            <span className="brand-tag brand-core">CORE • AI Learning Studio</span>
           </div>
         </div>
 
@@ -93,8 +94,8 @@ function WelcomePage({ user, onContinue, onLogout }) {
           </h1>
 
           <p className="welcome-subtitle">
-            Your AI-powered YouTube learning studio is ready. Analyze any video to chat with
-            its transcript, generate structured PDF notes, practice MCQs, and skip filler content.
+            Your AI-powered YouTube and Instagram learning studio is ready. Choose a platform
+            to chat with content, export PDF study notes, take MCQs, and prep for interviews.
           </p>
 
           <div className="welcome-cta-row">
@@ -102,7 +103,20 @@ function WelcomePage({ user, onContinue, onLogout }) {
               <span>Enter Study Studio</span>
               <ArrowUpRightIcon size={18} />
             </button>
-            <span className="welcome-meta-note">RAG Search · Gemini &amp; Groq · PDF Export</span>
+
+            <div className="welcome-platform-links">
+              {Object.values(PLATFORMS).map(item => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className="welcome-platform-chip"
+                  onClick={() => onSelectPlatform(item.id)}
+                >
+                  {item.renderIcon(15)}
+                  <span>{item.navLabel}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </section>
 
